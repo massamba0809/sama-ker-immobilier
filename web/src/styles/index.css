@@ -1,0 +1,95 @@
+@import "tailwindcss";
+
+/* ------------------------------------------------------------------
+   Sama Kër — design tokens
+   Fond clair et reposant ; bleu nuit pour la structure ; vert = succès ;
+   ambre = validation en attente ; rouge réservé aux erreurs / actions dangereuses.
+------------------------------------------------------------------- */
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Fraunces", ui-serif, Georgia, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-navy: #101b2d;
+  --color-midnight: #17263b;
+  --color-midnight-2: #1f3149;
+  --color-warm: #f8f7f4;
+  --color-paper: #ffffff;
+  --color-soft: #e9ebef;
+  --color-line: #e4e3de;
+  --color-ink: #101b2d;
+  --color-slate: #667085;
+  --color-mute: #98a2b3;
+
+  --color-emerald: #159b72;
+  --color-emerald-soft: #e6f4ef;
+  --color-gold: #c6a56b;
+  --color-gold-soft: #f6efe2;
+  --color-amber: #c97a1e;
+  --color-amber-soft: #fbf0e1;
+  --color-danger: #b8432f;
+  --color-danger-soft: #f9e9e5;
+  --color-info: #3a6ea5;
+  --color-info-soft: #e8eff7;
+
+  --radius-xl: 14px;
+  --radius-2xl: 18px;
+
+  --shadow-card: 0 1px 2px rgb(16 27 45 / 0.04), 0 1px 1px rgb(16 27 45 / 0.02);
+  --shadow-lift: 0 6px 20px -8px rgb(16 27 45 / 0.14), 0 2px 4px rgb(16 27 45 / 0.04);
+  --shadow-pop: 0 24px 60px -18px rgb(16 27 45 / 0.35), 0 4px 12px rgb(16 27 45 / 0.08);
+
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --animate-pulse-ring: pulse-ring 1.8s var(--ease-out-soft) infinite;
+  --animate-shimmer: shimmer 1.6s linear infinite;
+
+  @keyframes pulse-ring {
+    0% { box-shadow: 0 0 0 0 rgb(var(--ring-rgb, 21 155 114) / 0.45); }
+    70% { box-shadow: 0 0 0 7px rgb(var(--ring-rgb, 21 155 114) / 0); }
+    100% { box-shadow: 0 0 0 0 rgb(var(--ring-rgb, 21 155 114) / 0); }
+  }
+  @keyframes shimmer {
+    from { background-position: -200% 0; }
+    to { background-position: 200% 0; }
+  }
+}
+
+@layer base {
+  html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+  body {
+    @apply bg-warm text-ink font-sans;
+    font-feature-settings: "cv11", "ss01", "tnum" 0;
+  }
+  ::selection { background: rgb(198 165 107 / 0.3); }
+  :focus-visible { outline: 2px solid var(--color-gold); outline-offset: 2px; border-radius: 6px; }
+  button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
+}
+
+@layer components {
+  .tabular { font-variant-numeric: tabular-nums; }
+  .skeleton {
+    background: linear-gradient(90deg, var(--color-soft) 0%, #f3f4f6 50%, var(--color-soft) 100%);
+    background-size: 200% 100%;
+    @apply animate-shimmer rounded-md;
+  }
+  .scroll-thin { scrollbar-width: thin; scrollbar-color: #d0d4dc transparent; }
+  .card { @apply bg-paper rounded-2xl border border-line shadow-card; }
+  .card-hover { transition: transform 200ms var(--ease-out-soft), box-shadow 200ms var(--ease-out-soft), border-color 200ms; }
+  .card-hover:hover { transform: translateY(-2px); box-shadow: var(--shadow-lift); border-color: #d8d6cf; }
+  .label-xs { @apply text-[11px] font-semibold uppercase tracking-[0.08em] text-slate; }
+  .input {
+    @apply h-9 w-full rounded-lg border border-line bg-paper px-3 text-sm text-ink placeholder:text-mute
+      transition-[border-color,box-shadow] duration-150 outline-none;
+  }
+  .input:focus { border-color: var(--color-gold); box-shadow: 0 0 0 3px rgb(198 165 107 / 0.18); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

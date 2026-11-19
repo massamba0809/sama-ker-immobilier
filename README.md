@@ -107,6 +107,31 @@ corrigée, à revalider).
 Traces : `agent/traces/<fil Gmail>.jsonl` (chaque appel LLM avec ses tokens, chaque appel d'outil avec
 ses arguments et son résultat, chaque demande de validation et décision).
 
+## Interface web de supervision
+
+Une interface React (`web/`) permet à un conseiller de superviser l'agent : tableau de bord, emails Gmail par
+libellé de suivi, catalogue (via le serveur MCP), agendas Google des conseillers, **centre de validation**,
+et monitoring des exécutions (timeline en 8 étapes reconstruite depuis les traces JSONL).
+
+```bash
+pip install -r agent/api/requirements.txt
+cd agent && python -m api                  # API locale : http://127.0.0.1:8765 (docs : /api/docs)
+cd web && npm install && npm run dev       # interface : http://127.0.0.1:5173
+```
+
+* L'API (`agent/api/`) n'est qu'une couche d'exposition : elle instancie **un** `SamaAgent` et n'appelle que
+  `handle_email`, `pending` et `resume`. Approuver depuis l'interface reprend le checkpoint LangGraph du fil
+  (`Command(resume=…)`), exactement comme la validation au terminal.
+* Une décision n'est acceptée que si l'empreinte de la demande **telle qu'affichée** correspond toujours à celle
+  en attente (sinon HTTP 409) ; une décision explicite est exigée pour chaque action en attente.
+* Aucune route n'écrit dans Gmail ou Calendar : les lectures Google passent par le module `google_integration`
+  (même token, lecture seule), le catalogue par les outils MCP chargés par l'agent.
+* Une action n'est affichée comme réussie qu'avec le résultat réel de l'outil (identifiant de confirmation).
+* Les sources non connectées (ex. `TOOLS_MODE=mock`) sont signalées comme telles : aucune donnée de remplacement.
+* Sécurité : l'API écoute sur `127.0.0.1` ; jeton facultatif `SAMA_API_TOKEN` (à saisir dans Paramètres).
+  Les clés (Gemini, OAuth) restent côté serveur.
+* Ne pas lancer `cli inbox --watch` et l'API en même temps sur le même `agent/data/state.db`.
+
 ## Serveur MCP du catalogue
 
 ```bash
@@ -128,7 +153,7 @@ La base est créée au premier lancement (`catalog/data/catalogue.sqlite3`, ou `
 ## Tests et évaluation
 
 ```bash
-cd agent && python -m pytest                    # agent + module Google (faux Google), sans réseau
+cd agent && python -m pytest                    # agent, API de supervision, module Google (faux), sans réseau
 python -m evaluation.run                        # exercice 6 : 15 emails, avant/après correction (clé Gemini)
 cd .. && python -m pytest catalog/tests         # catalogue (depuis la racine du dépôt)
 python -m catalog.evaluation.evaluate           # recherche du catalogue sur 15 demandes
