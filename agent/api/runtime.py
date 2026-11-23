@@ -29,6 +29,7 @@ class Job:
     id: str
     kind: str  # "inbox" | "resume"
     thread_id: str | None
+    auto: bool = False  # lancé par le relevé automatique (et non par un clic)
     status: str = "queued"  # queued | running | succeeded | failed
     created_at: float = field(default_factory=time.time)
     started_at: float | None = None
@@ -37,7 +38,7 @@ class Job:
     error: str | None = None
 
     def public(self) -> dict:
-        return {"id": self.id, "kind": self.kind, "thread_id": self.thread_id, "status": self.status,
+        return {"id": self.id, "kind": self.kind, "thread_id": self.thread_id, "auto": self.auto, "status": self.status,
                 "created_at": self.created_at, "started_at": self.started_at, "ended_at": self.ended_at,
                 "results": self.results, "error": self.error}
 
@@ -75,15 +76,18 @@ class Runtime:
                     job.ended_at = time.time()
                     if job.thread_id:
                         self.active_threads.discard(job.thread_id)
+                    # relevé automatique sans nouvel email : rien à montrer, on ne l'historise pas
+                    if job.auto and job.status == "succeeded" and not job.results:
+                        self.jobs.pop(job.id, None)
 
         task = asyncio.create_task(runner())
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return job
 
-    def process_inbox(self) -> Job:
+    def process_inbox(self, auto: bool = False) -> Job:
         """Lit les emails « à traiter » et les traite un par un, jusqu'à leur première validation."""
-        job = Job(id=uuid.uuid4().hex[:12], kind="inbox", thread_id=None)
+        job = Job(id=uuid.uuid4().hex[:12], kind="inbox", thread_id=None, auto=auto)
 
         async def work(j: Job) -> None:
             emails = await self.agent.fetch_inbox()
@@ -93,7 +97,9 @@ class Runtime:
                     r = await self.agent.handle_email(email)
                 finally:
                     self.active_threads.discard(email.thread_id)
-                if r.status != "skipped":
+                # relevé automatique : un email mis de côté (validation déjà en attente sur le fil)
+                # n'est pas une nouveauté, on ne le réaffiche pas toutes les 30 s
+                if r.status != "skipped" and not (auto and r.deferred):
                     j.results.append(result_dict(r))
 
         return self._spawn(job, work)
@@ -130,6 +136,15 @@ class Runtime:
             j.results.append(result_dict(r))
 
         return self._spawn(job, work)
+
+    async def auto_inbox(self, interval: float) -> None:
+        """Relevé automatique : relance le traitement de la boîte toutes les `interval` secondes,
+        exactement comme le bouton de l'interface. Les actions sensibles restent soumises à validation.
+        Une erreur (réseau, token Google) est rapportée dans la tâche et la boucle continue."""
+        while True:
+            if not self.inbox_running():
+                self.process_inbox(auto=True)
+            await asyncio.sleep(interval)
 
     def busy_threads(self) -> set[str]:
         return set(self.active_threads)

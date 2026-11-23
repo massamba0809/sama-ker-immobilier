@@ -11,6 +11,7 @@ Principes :
 """
 from __future__ import annotations
 
+import asyncio
 import hmac
 import os
 import time
@@ -35,8 +36,10 @@ async def _default_factory(settings: Settings) -> SamaAgent:
 
 
 def create_app(settings: Settings | None = None, agent_factory: AgentFactory | None = None,
-               api_token: str | None = None) -> FastAPI:
+               api_token: str | None = None, auto_inbox: float | None = None) -> FastAPI:
     settings = settings or Settings()
+    # Relevé automatique de la boîte (secondes, 0 = désactivé) : AUTO_INBOX_SECONDS dans agent/.env
+    auto_inbox = settings.auto_inbox_seconds if auto_inbox is None else auto_inbox
     factory = agent_factory or _default_factory
     token = api_token if api_token is not None else os.environ.get("SAMA_API_TOKEN", "")
 
@@ -46,11 +49,18 @@ def create_app(settings: Settings | None = None, agent_factory: AgentFactory | N
         app.state.runtime = None
         app.state.startup_error = None
         app.state.started_at = time.time()
+        app.state.auto_inbox = 0
+        poller = None
         try:
             app.state.runtime = Runtime(await factory(settings))
         except Exception as exc:  # noqa: BLE001 — l'API démarre quand même et expose l'erreur
             app.state.startup_error = f"{type(exc).__name__}: {exc}"[:600]
+        if app.state.runtime and auto_inbox > 0:
+            app.state.auto_inbox = auto_inbox
+            poller = asyncio.create_task(app.state.runtime.auto_inbox(auto_inbox))
         yield
+        if poller:
+            poller.cancel()
         if app.state.runtime:
             await app.state.runtime.aclose()
 

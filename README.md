@@ -130,6 +130,9 @@ cd web && npm install && npm run dev       # interface : http://127.0.0.1:5173
 * Les sources non connectées (ex. `TOOLS_MODE=mock`) sont signalées comme telles : aucune donnée de remplacement.
 * Sécurité : l'API écoute sur `127.0.0.1` ; jeton facultatif `SAMA_API_TOKEN` (à saisir dans Paramètres).
   Les clés (Gemini, OAuth) restent côté serveur.
+* Relevé automatique : l'API traite d'elle-même les emails « à traiter » toutes les 30 s
+  (`AUTO_INBOX_SECONDS` dans `agent/.env`, `0` pour garder seulement le bouton). Comme avec le bouton,
+  chaque envoi ou rendez-vous attend une décision dans le centre de validation.
 * Ne pas lancer `cli inbox --watch` et l'API en même temps sur le même `agent/data/state.db`.
 
 ## Serveur MCP du catalogue

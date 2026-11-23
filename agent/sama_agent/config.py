@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     # d'avant correction, utilisé uniquement par l'évaluation pour produire le tableau avant/après.
     correctifs: bool = True
 
+    # API de supervision : relevé automatique des emails « à traiter » (secondes ; 0 = bouton seulement)
+    auto_inbox_seconds: float = 30.0
+
     # Divers
     data_dir: str = "data"
     trace_dir: str = "traces"

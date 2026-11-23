@@ -36,7 +36,7 @@ def world_and_client(settings):
         now = lambda: datetime(2026, 11, 16, 10, 0, tzinfo=ZoneInfo("Africa/Dakar"))
         return await SamaAgent.create(s, llm=llm, tools=tools, persistent=False, now_fn=now)
 
-    with TestClient(create_app(settings, factory, api_token="")) as client:
+    with TestClient(create_app(settings, factory, api_token="", auto_inbox=0)) as client:
         yield world, client
 
 
@@ -116,7 +116,7 @@ def test_token_is_enforced(settings):
         tools, _ = build_mock_tools()
         return await SamaAgent.create(s, llm=ScriptedLLM(script=[], seen=[]), tools=tools, persistent=False)
 
-    with TestClient(create_app(settings, factory, api_token="secret")) as client:
+    with TestClient(create_app(settings, factory, api_token="secret", auto_inbox=0)) as client:
         assert client.get("/api/health").status_code == 200
         assert client.get("/api/approvals").status_code == 401
         assert client.get("/api/approvals", headers={"Authorization": "Bearer secret"}).status_code == 200
@@ -129,3 +129,32 @@ def test_stages_waiting_while_pending():
            {"ts": 3, "event": "run_result", "status": "pending_approval"}]
     st = {s["key"]: s["status"] for s in build_stages(split_runs(run)[0], active=False)}
     assert st["approval"] == "waiting" and st["execution"] == "pending" and st["done"] == "pending"
+
+
+def test_auto_inbox_processes_without_click(settings):
+    """Relevé automatique : un email « à traiter » est pris en charge sans appel à /inbox/process,
+    et s'arrête à la validation (rien n'est envoyé)."""
+    tools, world = build_mock_tools()
+    tools = tools + build_local_tools(settings.data_path)
+    world.inbox[:] = [{"thread_id": "t1", "message_id": "m1", "expediteur": "client@example.com",
+                        "objet": "Recherche F3", "corps": "Bonjour, je cherche un F3 à Mermoz."}]
+    llm = ScriptedLLM(script=[
+        tool_call("rechercher_biens", {"quartier": "Mermoz"}, "c0"),
+        tool_call("creer_brouillon", DRAFT, "c1"),
+        tool_call("envoyer_brouillon", {"draft_id": "MOCK-DRAFT-1"}, "c2"),
+        say("Réponse envoyée."),
+    ], seen=[])
+
+    async def factory(s):
+        now = lambda: datetime(2026, 11, 16, 10, 0, tzinfo=ZoneInfo("Africa/Dakar"))
+        return await SamaAgent.create(s, llm=llm, tools=tools, persistent=False, now_fn=now)
+
+    with TestClient(create_app(settings, factory, api_token="", auto_inbox=0.05)) as client:
+        assert client.get("/api/health").json()["auto_inbox_seconds"] == 0.05
+        t0 = time.time()
+        while not client.get("/api/approvals").json()["items"]:
+            assert time.time() - t0 < 10, "le relevé automatique n'a pas traité l'email"
+            time.sleep(0.05)
+        jobs = client.get("/api/jobs").json()["items"]
+        assert any(j["auto"] and j["results"] for j in jobs)
+        assert world.sent == []

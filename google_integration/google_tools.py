@@ -14,6 +14,7 @@ import base64
 import html
 import os
 import re
+import threading
 from datetime import date, datetime, time, timedelta
 from email.message import EmailMessage
 from typing import Optional
@@ -55,7 +56,9 @@ HEURE_FERMETURE = time(18, 0)
 JOURS_OUVRES = range(0, 6)  # lundi (0) -> samedi (5)
 MAX_BODY_CHARS = 8000
 
-_services: dict[str, object] = {}
+# Un client par fil d'exécution : les clients googleapiclient (httplib2) ne sont pas sûrs entre threads.
+# Partagés, deux appels simultanés (agent + interface) corrompent la connexion TLS (SSL WRONG_VERSION_NUMBER).
+_local = threading.local()
 
 
 def get_credentials() -> Credentials:
@@ -70,9 +73,10 @@ def get_credentials() -> Credentials:
 
 
 def _service(name: str, version: str):
-    if name not in _services:
-        _services[name] = build(name, version, credentials=get_credentials(), cache_discovery=False)
-    return _services[name]
+    services = _local.__dict__.setdefault("services", {})
+    if name not in services:
+        services[name] = build(name, version, credentials=get_credentials(), cache_discovery=False)
+    return services[name]
 
 
 def get_calendar_service():
