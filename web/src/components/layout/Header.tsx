@@ -1,12 +1,13 @@
-import { Bell, Search, UserRound } from "lucide-react";
+import { Bell, LogOut, Search, UserRound } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { markAllRead, useNotices } from "@/hooks/notifications";
-import { useHealth } from "@/hooks/queries";
+import { useHealth, useMe } from "@/hooks/queries";
 import { formatRelative } from "@/lib/format";
 import { t } from "@/lib/motion";
 import { toneIcon } from "../ui/Toaster";
+import { useSignOut } from "./AdvisorGate";
 import { AgentStatusPill } from "./AgentStatus";
 import { LogoMark } from "./Logo";
 
@@ -107,11 +108,25 @@ function Notifications() {
 
 function Profile() {
   const health = useHealth();
+  const me = useMe();
+  const signOut = useSignOut();
+  const advisor = me.data?.advisor;
   const { open, setOpen, ref } = usePopover();
   return (
     <div className="relative" ref={ref}>
       <button onClick={() => setOpen(!open)} className="grid size-9 place-items-center rounded-full bg-midnight text-gold ring-2 ring-paper" aria-label="Profil" aria-expanded={open}>
-        <UserRound className="size-4" />
+        {advisor ? (
+          <span className="text-[12px] font-semibold">
+            {advisor
+              .split(" ")
+              .map((w) => w[0])
+              .join("")
+              .slice(0, 2)
+              .toUpperCase()}
+          </span>
+        ) : (
+          <UserRound className="size-4" />
+        )}
       </button>
       <AnimatePresence>
         {open && (
@@ -122,14 +137,41 @@ function Profile() {
             transition={t.fast}
             className="absolute right-0 mt-2 w-72 origin-top-right rounded-xl border border-line bg-paper p-4 shadow-pop"
           >
-            <p className="text-[13.5px] font-semibold">Conseiller · session locale</p>
-            <p className="mt-1 text-[12.5px] leading-relaxed text-slate">
-              Pas de comptes utilisateurs : l'API n'écoute que sur cette machine
-              {health.data?.auth_required ? " et exige un jeton d'accès." : "."} Chaque action sensible reste soumise à votre validation explicite.
-            </p>
+            {advisor ? (
+              <>
+                <p className="text-[13.5px] font-semibold">{advisor}</p>
+                <p className="mt-1 text-[12.5px] leading-relaxed text-slate">
+                  Conseiller identifié par son code. Vous validez les actions qui vous sont attribuées et celles de la file commune ; chaque décision est enregistrée à votre nom.
+                </p>
+              </>
+            ) : me.data?.advisors_enabled ? (
+              <>
+                <p className="text-[13.5px] font-semibold">Accès technique · lecture seule</p>
+                <p className="mt-1 text-[12.5px] leading-relaxed text-slate">Connecté avec le jeton de l'API : seul un conseiller identifié par son code peut valider.</p>
+              </>
+            ) : (
+              <>
+                <p className="text-[13.5px] font-semibold">Conseiller · session locale</p>
+                <p className="mt-1 text-[12.5px] leading-relaxed text-slate">
+                  Pas de comptes utilisateurs : l'API n'écoute que sur cette machine
+                  {health.data?.auth_required ? " et exige un jeton d'accès." : "."} Chaque action sensible reste soumise à votre validation explicite.
+                </p>
+              </>
+            )}
             <Link to="/parametres" onClick={() => setOpen(false)} className="mt-3 inline-block text-[12.5px] font-medium text-navy hover:underline">
               Paramètres et intégrations →
             </Link>
+            {me.data?.advisors_enabled && (
+              <button
+                onClick={() => {
+                  setOpen(false);
+                  signOut();
+                }}
+                className="mt-3 flex items-center gap-1.5 text-[12.5px] font-medium text-danger hover:underline"
+              >
+                <LogOut className="size-3.5" /> Se déconnecter
+              </button>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

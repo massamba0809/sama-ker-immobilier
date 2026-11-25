@@ -58,7 +58,10 @@ export function HistoryList() {
           </div>
           <div className="flex flex-row items-center gap-3 sm:flex-col sm:items-end sm:gap-1.5">
             <Outcome h={h} />
-            <span className="text-[11.5px] text-mute tabular">{formatDateTime(h.decided_at)}</span>
+            <span className="text-[11.5px] text-mute tabular">
+              {formatDateTime(h.decided_at)}
+              {h.decided_by && <> · par {h.decided_by}</>}
+            </span>
           </div>
         </motion.li>
       ))}

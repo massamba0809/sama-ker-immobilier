@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
 import { Route, Routes } from "react-router";
+import { AdvisorGate } from "./components/layout/AdvisorGate";
 import { AppShell } from "./components/layout/AppShell";
 import { Skeleton } from "./components/ui/Skeleton";
 
@@ -32,7 +33,13 @@ export function App() {
   return (
     <Suspense fallback={null}>
       <Routes>
-        <Route element={<AppShell />}>
+        <Route
+          element={
+            <AdvisorGate>
+              <AppShell />
+            </AdvisorGate>
+          }
+        >
           {(
             [
               ["/", <Dashboard />],

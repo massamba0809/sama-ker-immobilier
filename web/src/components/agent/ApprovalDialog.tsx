@@ -103,6 +103,7 @@ export function ApprovalDialog({
   const sender = parseAddress(it.sender);
   const working = decide.isPending;
   const job = decide.data;
+  const locked = it.can_decide === false;
 
   const submit = (approved: boolean) =>
     decide.mutate({ threadId: it.thread_id, callId: it.call_id, fingerprint: it.fingerprint, approved, reason: approved ? "" : reason.trim() });
@@ -118,17 +119,23 @@ export function ApprovalDialog({
       <Button variant="ghost" onClick={() => setMode("review")} disabled={working}>
         Retour
       </Button>
-      <Button variant="danger" loading={working} onClick={() => submit(false)}>
+      <Button variant="danger" loading={working} disabled={locked} onClick={() => submit(false)}>
         <X className="size-4" /> {reason.trim() ? "Refuser avec consigne" : "Refuser"}
       </Button>
     </div>
   ) : (
     <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
-      <p className="mr-auto hidden text-[12px] text-slate sm:block">Rien n'est exécuté tant que vous n'approuvez pas.</p>
-      <Button variant="danger" onClick={() => setMode("refuse")} disabled={working || it.processing}>
+      <p className="mr-auto hidden text-[12px] text-slate sm:block">
+        {locked
+          ? it.assigned_to
+            ? `Action attribuée à ${it.assigned_to} : seul ce conseiller peut décider.`
+            : "Seul un conseiller identifié peut décider."
+          : "Rien n'est exécuté tant que vous n'approuvez pas."}
+      </p>
+      <Button variant="danger" onClick={() => setMode("refuse")} disabled={working || it.processing || locked}>
         <X className="size-4" /> Refuser
       </Button>
-      <Button variant="success" loading={working} disabled={it.processing} onClick={() => submit(true)}>
+      <Button variant="success" loading={working} disabled={it.processing || locked} onClick={() => submit(true)}>
         <Check className="size-4" /> Approuver et exécuter
       </Button>
     </div>

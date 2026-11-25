@@ -24,6 +24,7 @@ from fastapi.responses import JSONResponse
 from sama_agent.agent import SamaAgent
 from sama_agent.config import Settings
 
+from .advisors import identify, parse_tokens
 from .google_read import GoogleUnavailable
 from .routes import register_routes
 from .runtime import Runtime, StaleApproval
@@ -36,12 +37,15 @@ async def _default_factory(settings: Settings) -> SamaAgent:
 
 
 def create_app(settings: Settings | None = None, agent_factory: AgentFactory | None = None,
-               api_token: str | None = None, auto_inbox: float | None = None) -> FastAPI:
+               api_token: str | None = None, auto_inbox: float | None = None,
+               advisor_tokens: str | None = None) -> FastAPI:
     settings = settings or Settings()
     # Relevé automatique de la boîte (secondes, 0 = désactivé) : AUTO_INBOX_SECONDS dans agent/.env
     auto_inbox = settings.auto_inbox_seconds if auto_inbox is None else auto_inbox
     factory = agent_factory or _default_factory
     token = api_token if api_token is not None else os.environ.get("SAMA_API_TOKEN", "")
+    # Codes des conseillers (SAMA_ADVISOR_TOKENS) : {code: nom}. Vide = pas d'identification.
+    advisors = parse_tokens(settings.sama_advisor_tokens if advisor_tokens is None else advisor_tokens)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -69,11 +73,17 @@ def create_app(settings: Settings | None = None, agent_factory: AgentFactory | N
 
     @app.middleware("http")
     async def auth(request: Request, call_next):
-        # Jeton facultatif (SAMA_API_TOKEN) : l'API écoute par défaut sur 127.0.0.1 seulement.
-        if token and request.url.path.startswith("/api/") and request.url.path not in ("/api/health",):
+        # Jeton facultatif (SAMA_API_TOKEN) et codes des conseillers (SAMA_ADVISOR_TOKENS).
+        # Le conseiller est déduit du code envoyé : l'interface ne peut pas choisir le nom.
+        request.state.advisor = None
+        if (token or advisors) and request.url.path.startswith("/api/") and request.url.path not in ("/api/health",):
             sent = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
-            if not hmac.compare_digest(sent.encode(), token.encode()):
-                return JSONResponse({"detail": "Jeton d'accès manquant ou invalide (SAMA_API_TOKEN)."}, status_code=401)
+            request.state.advisor = identify(advisors, sent) if sent else None
+            api_ok = bool(token) and bool(sent) and hmac.compare_digest(sent.encode(), token.encode())
+            if request.state.advisor is None and not api_ok:
+                msg = ("Code conseiller manquant ou invalide." if advisors
+                       else "Jeton d'accès manquant ou invalide (SAMA_API_TOKEN).")
+                return JSONResponse({"detail": msg}, status_code=401)
         return await call_next(request)
 
     @app.exception_handler(GoogleUnavailable)
@@ -85,5 +95,6 @@ def create_app(settings: Settings | None = None, agent_factory: AgentFactory | N
         return JSONResponse({"detail": str(exc)}, status_code=409)
 
     register_routes(app)
-    app.state.auth_required = bool(token)
+    app.state.auth_required = bool(token or advisors)
+    app.state.advisor_names = sorted(set(advisors.values()))
     return app

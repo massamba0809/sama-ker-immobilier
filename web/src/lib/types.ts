@@ -7,6 +7,7 @@ export interface Health {
   startup_error: string | null;
   tools_mode: ToolsMode;
   auth_required: boolean;
+  advisors_enabled?: boolean;
   started_at: number;
   busy: boolean;
   server_time: number;
@@ -52,6 +53,15 @@ export interface ApprovalItem {
   sender: string | null;
   subject: string | null;
   processing: boolean;
+  /** Conseiller responsable (null = file commune) ; absent si l'identification n'est pas activée. */
+  assigned_to?: string | null;
+  /** Le conseiller connecté peut-il décider ? */
+  can_decide?: boolean;
+}
+export interface Me {
+  advisor: string | null;
+  advisors_enabled: boolean;
+  advisors: string[];
 }
 export interface DraftPreview {
   thread_id?: string;
@@ -286,4 +296,5 @@ export interface ApprovalHistoryItem {
   reason: string;
   subject: string | null;
   outcome: { executed: boolean; ok: boolean; result?: Record<string, unknown>; reason?: string; ts: number } | null;
+  decided_by?: string | null;
 }

@@ -23,7 +23,8 @@ async def health(request: Request) -> dict:
     rt = request.app.state.runtime
     s: Settings = request.app.state.settings
     return {"ok": rt is not None, "startup_error": request.app.state.startup_error, "tools_mode": s.tools_mode,
-            "auth_required": request.app.state.auth_required, "started_at": request.app.state.started_at,
+            "auth_required": request.app.state.auth_required,
+            "advisors_enabled": bool(getattr(request.app.state, "advisor_names", [])), "started_at": request.app.state.started_at,
             "busy": bool(rt and (rt.busy_threads() or rt.inbox_running())),
             "auto_inbox_seconds": getattr(request.app.state, "auto_inbox", 0),
             "server_time": time.time(), "timezone": s.timezone}

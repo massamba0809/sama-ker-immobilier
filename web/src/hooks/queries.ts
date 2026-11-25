@@ -5,6 +5,7 @@ import type { EmailFolder } from "@/lib/types";
 
 export const qk = {
   health: ["health"] as const,
+  me: ["me"] as const,
   integrations: ["integrations"] as const,
   dashboard: (days: number) => ["dashboard", days] as const,
   approvals: ["approvals"] as const,
@@ -25,6 +26,8 @@ export const qk = {
 export const AGENT_DEPENDENT_KEYS = ["approvals", "runs", "run", "dashboard", "emails", "emailCounts", "thread", "calendar", "jobs"];
 
 export const useHealth = () => useQuery({ queryKey: qk.health, queryFn: api.health, refetchInterval: 5000, retry: false });
+
+export const useMe = () => useQuery({ queryKey: qk.me, queryFn: api.me, retry: false, staleTime: 60_000 });
 
 export const useIntegrations = () => useQuery({ queryKey: qk.integrations, queryFn: () => api.integrations(), refetchInterval: 30_000 });
 

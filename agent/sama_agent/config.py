@@ -44,6 +44,8 @@ class Settings(BaseSettings):
 
     # API de supervision : relevé automatique des emails « à traiter » (secondes ; 0 = bouton seulement)
     auto_inbox_seconds: float = 30.0
+    # Codes personnels des conseillers : « Awa Diop:code1,Fatou Sarr:code2 » (vide = pas d'identification)
+    sama_advisor_tokens: str = ""
 
     # Divers
     data_dir: str = "data"

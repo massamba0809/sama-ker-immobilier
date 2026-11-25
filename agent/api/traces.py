@@ -11,13 +11,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .advisors import decided_by
+
 CATALOGUE_TOOLS = {"rechercher_biens", "detail_bien"}
 CALENDAR_READ_TOOLS = {"lister_creneaux_libres"}
 WRITE_TOOLS = {"envoyer_brouillon", "creer_visite", "deplacer_visite", "annuler_visite"}
 ERROR_EVENTS = {"llm_error", "llm_failed", "tool_error", "tool_rejected", "unconfirmed_result",
                 "label_error", "max_steps_reached", "repeat_call_blocked"}
 # Événements de bruit (la boucle de démo relit la boîte et ignore les emails déjà traités)
-NOISE_EVENTS = {"email_skipped"}
+NOISE_EVENTS = {"email_skipped", "approval_actor"}
 
 STAGES = [
     ("received", "Email reçu"),
@@ -317,7 +319,8 @@ def approval_history(thread_id: str, events: list[dict]) -> list[dict]:
         out.append({"thread_id": thread_id, "call_id": d.get("call_id"), "tool": tool,
                     "args": (req or {}).get("args"), "preview": (req or {}).get("preview"),
                     "requested_at": (req or {}).get("ts"), "decided_at": d["ts"], "approved": bool(d.get("approved")),
-                    "reason": d.get("reason") or "", "outcome": outcome})
+                    "reason": d.get("reason") or "", "outcome": outcome,
+                    "decided_by": decided_by(events, i, d.get("call_id"))})
     return out
 
 

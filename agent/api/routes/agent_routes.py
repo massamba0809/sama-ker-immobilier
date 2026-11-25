@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from sama_agent.config import Settings
 
+from .. import advisors as adv
 from ..deps import all_runs, all_threads, runtime, settings, thread_events
 from ..runtime import Runtime
 from ..traces import approval_history, build_stages, first_request_ts, jsonable, split_runs, summarize_run
@@ -36,21 +37,51 @@ def _preview(raw: str | None) -> Any:
         return raw
 
 
+def _assignments(request: Request, s: Settings, rt: Runtime, pending: dict) -> dict[tuple[str, str], str | None]:
+    """(fil, call_id) -> conseiller responsable (None = file commune). Vide si pas d'identification."""
+    names: list[str] = request.app.state.advisor_names
+    if not names:
+        return {}
+    threads = all_threads(s)
+    owners = adv.visit_owners(threads)
+    return {(tid, r.call_id): adv.assign(r.tool, r.args, thread_events(s, tid, rt), owners, names)
+            for tid, reqs in pending.items() for r in reqs}
+
+
+def _can_decide(me: str | None, enabled: bool, assigned: str | None) -> bool:
+    if not enabled:
+        return True
+    return me is not None and (assigned is None or adv.norm(assigned) == adv.norm(me))
+
+
+@router.get("/me")
+async def me(request: Request) -> dict:
+    """Conseiller identifié par son code (None si pas d'identification ou jeton technique)."""
+    return {"advisor": request.state.advisor, "advisors_enabled": bool(request.app.state.advisor_names),
+            "advisors": request.app.state.advisor_names}
+
+
 @router.get("/approvals")
-async def approvals(rt: Runtime = Depends(runtime), s: Settings = Depends(settings)) -> dict:
+async def approvals(request: Request, rt: Runtime = Depends(runtime), s: Settings = Depends(settings)) -> dict:
     """Actions sensibles suspendues dans un checkpoint LangGraph, en attente d'un conseiller."""
     items = []
     busy = rt.busy_threads()
-    for thread_id, reqs in (await rt.pending_all()).items():
+    pending = await rt.pending_all()
+    assigned = _assignments(request, s, rt, pending)
+    enabled = bool(request.app.state.advisor_names)
+    for thread_id, reqs in pending.items():
         evs = thread_events(s, thread_id, rt)
         recv = next((e for e in reversed(evs) if e["event"] == "email_received"), None)
         for r in reqs:
+            owner = assigned.get((thread_id, r.call_id))
             items.append({
                 "thread_id": thread_id, "call_id": r.call_id, "tool": r.tool, "args": r.args,
                 "preview": _preview(r.preview), "fingerprint": r.fingerprint,
                 "created_at": first_request_ts(evs, r.call_id),
                 "sender": recv.get("sender") if recv else None, "subject": recv.get("subject") if recv else None,
                 "processing": thread_id in busy,
+                "assigned_to": owner,
+                "can_decide": _can_decide(request.state.advisor, enabled, owner),
             })
     items.sort(key=lambda x: x["created_at"] or 0)
     return {"items": items, "count": len(items)}
@@ -69,16 +100,25 @@ async def approvals_history(limit: int = 50, s: Settings = Depends(settings)) ->
 
 
 @router.post("/approvals/{thread_id}/decide", status_code=202)
-async def decide(thread_id: str, body: DecideIn, rt: Runtime = Depends(runtime)) -> dict:
+async def decide(thread_id: str, body: DecideIn, request: Request, rt: Runtime = Depends(runtime),
+                 s: Settings = Depends(settings)) -> dict:
     """Reprend le graphe (checkpoint du fil) avec la décision du conseiller. Exécution en arrière-plan :
     suivre la tâche renvoyée ; le succès n'est connu qu'avec le résultat réel de l'outil."""
     if thread_id in rt.busy_threads():
         raise HTTPException(409, "Ce fil est déjà en cours de traitement.")
+    me: str | None = request.state.advisor
+    if request.app.state.advisor_names:
+        if me is None:
+            raise HTTPException(403, "Seul un conseiller identifié par son code peut valider.")
+        pending = {thread_id: await rt.agent.pending(thread_id)}
+        for (_, cid), owner in _assignments(request, s, rt, pending).items():
+            if not _can_decide(me, True, owner):
+                raise HTTPException(403, f"Cette action est assignée à {owner} : seul ce conseiller peut la valider.")
     try:
         decisions = await rt.validate_decisions(thread_id, {k: v.model_dump() for k, v in body.decisions.items()})
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    job = rt.resume(thread_id, decisions)
+    job = rt.resume(thread_id, decisions, advisor=me)
     return {"job": job.public()}
 
 

@@ -1,4 +1,4 @@
-import { Check, Clock, Eye, X } from "lucide-react";
+import { Check, Clock, Eye, Lock, Users, UserRound, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState } from "react";
 import { ToolChip } from "@/components/agent/ToolChip";
@@ -25,7 +25,8 @@ export function ApprovalCard({ item, onOpen }: { item: ApprovalItem; onOpen: (mo
     return () => window.clearTimeout(id);
   }, [confirm]);
   const sender = parseAddress(item.sender);
-  const busy = decide.isPending || item.processing;
+  const locked = item.can_decide === false;
+  const busy = decide.isPending || item.processing || locked;
 
   return (
     <motion.article
@@ -43,6 +44,12 @@ export function ApprovalCard({ item, onOpen }: { item: ApprovalItem; onOpen: (mo
           <Badge tone={decide.isPending ? "running" : "warning"} dot>
             {decide.isPending ? "Exécution en cours…" : "En attente"}
           </Badge>
+          {item.assigned_to !== undefined && (
+            <Badge tone={item.assigned_to ? "gold" : "neutral"}>
+              {item.assigned_to ? <UserRound className="size-3" /> : <Users className="size-3" />}
+              {item.assigned_to ?? "File commune"}
+            </Badge>
+          )}
           {item.created_at && (
             <span className="ml-auto inline-flex items-center gap-1 text-[12px] text-slate">
               <Clock className="size-3" /> {formatRelative(item.created_at)}
@@ -65,6 +72,11 @@ export function ApprovalCard({ item, onOpen }: { item: ApprovalItem; onOpen: (mo
           <Button size="sm" variant="ghost" onClick={() => onOpen("review")}>
             <Eye className="size-3.5" /> Examiner
           </Button>
+          {locked && (
+            <span className="inline-flex items-center gap-1 text-[12px] text-slate">
+              <Lock className="size-3" /> {item.assigned_to ? `Réservé à ${item.assigned_to}` : "Connexion conseiller requise"}
+            </span>
+          )}
           <div className="ml-auto flex gap-2">
             <Button size="sm" variant="danger" disabled={busy} onClick={() => onOpen("refuse")}>
               <X className="size-3.5" /> Refuser

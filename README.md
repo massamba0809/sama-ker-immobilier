@@ -130,6 +130,13 @@ cd web && npm install && npm run dev       # interface : http://127.0.0.1:5173
 * Les sources non connectées (ex. `TOOLS_MODE=mock`) sont signalées comme telles : aucune donnée de remplacement.
 * Sécurité : l'API écoute sur `127.0.0.1` ; jeton facultatif `SAMA_API_TOKEN` (à saisir dans Paramètres).
   Les clés (Gemini, OAuth) restent côté serveur.
+* Validation par conseiller : avec `SAMA_ADVISOR_TOKENS=Awa Diop:code1,Fatou Sarr:code2,…` dans `agent/.env`,
+  l'interface demande le code du conseiller ; l'API en déduit son identité (jamais un nom envoyé par l'interface).
+  Une visite est attribuée au conseiller de son agenda (création : conseiller demandé ; déplacement / annulation :
+  conseiller qui porte la visite), un email au conseiller qui suit déjà le client sur ce fil, sinon à la file
+  commune. Valider une action attribuée à un collègue est refusé (HTTP 403) ; le jeton `SAMA_API_TOKEN` donne un
+  accès en lecture seule. Chaque décision est tracée au nom du conseiller (événement `approval_actor`) et
+  apparaît dans l'historique. Sans cette variable, le comportement est inchangé.
 * Relevé automatique : l'API traite d'elle-même les emails « à traiter » toutes les 30 s
   (`AUTO_INBOX_SECONDS` dans `agent/.env`, `0` pour garder seulement le bouton). Comme avec le bouton,
   chaque envoi ou rendez-vous attend une décision dans le centre de validation.

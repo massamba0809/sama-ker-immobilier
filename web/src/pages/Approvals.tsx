@@ -10,7 +10,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { Segmented } from "@/components/ui/Segmented";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/States";
-import { useApprovals } from "@/hooks/queries";
+import { useApprovals, useMe } from "@/hooks/queries";
 import { useProcessInbox } from "@/hooks/useAgentJobs";
 import type { ApprovalItem } from "@/lib/types";
 
@@ -20,6 +20,11 @@ export default function Approvals() {
   const [tab, setTab] = useState<"pending" | "history">("pending");
   const [open, setOpen] = useState<{ item: ApprovalItem; mode: "review" | "refuse" } | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const me = useMe();
+  const advisor = me.data?.advisor ?? null;
+  const [scope, setScope] = useState<"mine" | "all">("mine");
+  // « Mes validations » : celles qui me sont attribuées et la file commune (ce que je peux décider)
+  const items = (q.data?.items ?? []).filter((it) => !advisor || scope === "all" || it.can_decide !== false);
   const count = q.data?.count ?? 0;
 
   return (
@@ -44,6 +49,16 @@ export default function Approvals() {
             { value: "history", label: "Historique" },
           ]}
         />
+        {advisor && tab === "pending" && (
+          <Segmented
+            value={scope}
+            onChange={setScope}
+            options={[
+              { value: "mine", label: "Mes validations" },
+              { value: "all", label: "Toutes" },
+            ]}
+          />
+        )}
       </div>
 
       {tab === "pending" ? (
@@ -57,18 +72,22 @@ export default function Approvals() {
           <Card>
             <ErrorState error={q.error} onRetry={() => q.refetch()} />
           </Card>
-        ) : count === 0 ? (
+        ) : items.length === 0 ? (
           <Card>
             <EmptyState
               icon={<ShieldCheck className="size-5" />}
-              title="Aucune action en attente"
-              body="Quand l'agent voudra envoyer un email ou modifier un agenda, la demande apparaîtra ici avec ses paramètres exacts."
+              title={count > 0 ? "Rien à valider pour vous" : "Aucune action en attente"}
+              body={
+                count > 0
+                  ? `${count} action(s) attendent un autre conseiller : voir « Toutes ».`
+                  : "Quand l'agent voudra envoyer un email ou modifier un agenda, la demande apparaîtra ici avec ses paramètres exacts."
+              }
             />
           </Card>
         ) : (
           <div className="grid items-start gap-4 xl:grid-cols-2">
             <AnimatePresence mode="popLayout">
-              {q.data.items.map((it) => (
+              {items.map((it) => (
                 <ApprovalCard
                   key={`${it.thread_id}-${it.call_id}`}
                   item={it}

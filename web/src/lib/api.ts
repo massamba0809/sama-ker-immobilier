@@ -12,6 +12,7 @@ import type {
   Health,
   Integrations,
   Job,
+  Me,
   PropertiesResponse,
   Property,
   RunDetail,
@@ -107,6 +108,7 @@ const qs = (params: Record<string, string | number | boolean | undefined>) => {
 
 export const api = {
   health: () => request<Health>("/api/health"),
+  me: () => request<Me>("/api/me"),
   integrations: (refresh = false) => request<Integrations>(`/api/integrations${qs({ refresh: refresh || undefined })}`),
   dashboard: (days = 14) => request<Dashboard>(`/api/dashboard${qs({ days })}`),
 
