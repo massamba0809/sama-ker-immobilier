@@ -29,6 +29,10 @@ def ask_decisions(pending: list[ApprovalRequest]) -> dict[str, Decision]:
         print(f"Paramètres      : {json.dumps(r.args, ensure_ascii=False, indent=2)}")
         if r.preview:
             print(f"Contenu         : {r.preview}")
+        for flag in r.security_flags:
+            print(f"⚠ SÉCURITÉ      : {flag}")
+        if r.blocked:
+            print("⛔ Cette action sera REFUSÉE par la politique de sécurité, même si vous l'approuvez.")
         ans = input("Approuver ? [o]ui / [n]on (ou texte = refus avec consigne) : ").strip()
         if ans.lower() in ("o", "oui", "y", "yes"):
             decisions[r.call_id] = Decision(approved=True)

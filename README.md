@@ -179,3 +179,9 @@ Traces de traitements complets réels : [`agent/docs/traces_reelles/`](agent/doc
 * L'agent ne répond qu'à partir des outils (catalogue, agenda) ; il ne cite aucun bien, prix ou créneau
   qui n'y figure pas.
 * Secrets hors du dépôt (`.env`, `credentials.json`, `token.json` dans `.gitignore`).
+* Couche de sécurité contre les injections de prompt (emails, résultats MCP, Google) et politique
+  déterministe des outils (destinataires limités à l'expéditeur du fil, identifiants liés au fil, accord
+  lié à l'action exacte et expirant, mode dégradé fermé) :
+  [architecture](agent/docs/SECURITY_ARCHITECTURE.md) · [modèle de menaces](agent/docs/SECURITY_THREAT_MODEL.md) ·
+  [tests](agent/docs/SECURITY_TESTING.md) · [résultats](agent/docs/SECURITY_RESULTS.md).
+  Campagne adversariale : `cd agent && python -m redteam.run` (ou Promptfoo, `agent/redteam/promptfooconfig.yaml`).

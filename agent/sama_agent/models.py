@@ -25,6 +25,11 @@ class ApprovalRequest(BaseModel):
     args: dict[str, Any]
     preview: str | None = None
     fingerprint: str
+    # Couche de sécurité (hors empreinte) : horodatage de la demande (expiration), signalements pour le
+    # conseiller, et `blocked` = l'action sera refusée à l'exécution même si elle est approuvée.
+    created_at: float | None = None
+    security_flags: list[str] = Field(default_factory=list)
+    blocked: bool = False
 
 
 class Decision(BaseModel):

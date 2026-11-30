@@ -47,6 +47,23 @@ class Settings(BaseSettings):
     # Codes personnels des conseillers : « Awa Diop:code1,Fatou Sarr:code2 » (vide = pas d'identification)
     sama_advisor_tokens: str = ""
 
+    # Couche de sécurité (SECURITY_ARCHITECTURE.md). Le scanner regex est toujours actif.
+    # prompt_guard : ajoute Prompt Guard 2 (LlamaFirewall ou transformers) ; s'il ne se charge pas,
+    # l'agent fonctionne en MODE DÉGRADÉ, signalé, et (par défaut) sans aucune écriture externe.
+    security_scanner: Literal["regex", "prompt_guard"] = "regex"
+    prompt_guard_model: Literal["86m", "22m"] = "86m"
+    prompt_guard_backend: Literal["auto", "llamafirewall", "transformers"] = "auto"
+    prompt_guard_block_threshold: float = 0.9
+    prompt_guard_suspicious_threshold: float = 0.5
+    prompt_guard_allow_download: bool = False
+    security_block_writes_when_degraded: bool = True
+    # Domaines autorisés comme destinataires en plus des expéditeurs du fil (ex. « samakeer.sn »)
+    security_allowed_recipient_domains: str = ""
+    security_max_email_chars: int = 12000
+    security_max_tool_result_chars: int = 30000
+    # Durée de validité d'une demande de validation (secondes) ; au-delà, l'accord est refusé
+    security_approval_ttl_seconds: float = 72 * 3600
+
     # Divers
     data_dir: str = "data"
     trace_dir: str = "traces"

@@ -6,6 +6,8 @@ retrouve l'historique, y compris une validation encore en attente.
 """
 from __future__ import annotations
 
+import time
+import uuid
 from contextlib import AsyncExitStack
 from datetime import datetime
 from typing import Awaitable, Callable
@@ -23,7 +25,8 @@ from .llm import build_llm
 from .models import ApprovalRequest, Decision, InboundEmail, RunResult
 from .prompts import render_email
 from .graph import normalize_result
-from .security import detect_injection
+from .security import strip_invisible
+from .security_layer import SecurityLayer, TrustLevel, digest, parse_address
 from .store import StateIndex
 from .tools.providers import load_tools
 from .tracing import Tracer
@@ -75,6 +78,7 @@ class SamaAgent:
         checkpointer: BaseCheckpointSaver | None = None,
         persistent: bool = True,
         now_fn: Callable[[], datetime] | None = None,
+        security: SecurityLayer | None = None,
     ) -> "SamaAgent":
         settings = settings or Settings()
         stack = AsyncExitStack()
@@ -89,9 +93,11 @@ class SamaAgent:
         if tools is None:
             tools, _ = await load_tools(settings)
         tracer = Tracer(settings.trace_path)
-        graph = build_graph(llm or build_llm(settings), tools, settings, tracer, checkpointer, now_fn)
+        security = security or SecurityLayer.from_settings(settings)
+        graph = build_graph(llm or build_llm(settings), tools, settings, tracer, checkpointer, now_fn, security)
         agent = cls(graph, tracer, tools, stack)
         agent.settings = settings
+        agent.security = security
         agent.index = StateIndex(settings.data_path / "index.db")
         return agent
 
@@ -101,9 +107,10 @@ class SamaAgent:
 
     # ------------------------------------------------------------------ public
     @staticmethod
-    def _cfg(thread_id: str, settings: Settings) -> dict:
+    def _cfg(thread_id: str, settings: Settings, run_id: str | None = None) -> dict:
         # recursion_limit : filet de sécurité de dernier recours, en plus de MAX_STEPS
-        return {"configurable": {"thread_id": thread_id}, "recursion_limit": settings.max_steps * 4 + 10}
+        conf = {"thread_id": thread_id, **({"sama_run_id": run_id} if run_id else {})}
+        return {"configurable": conf, "recursion_limit": settings.max_steps * 4 + 10}
 
     async def handle_email(self, email: InboundEmail) -> RunResult:
         t = email.thread_id
@@ -120,17 +127,24 @@ class SamaAgent:
             result.deferred = True  # libellé inchangé : reste « à traiter »
             return result
 
-        suspicious = detect_injection(f"{email.subject}\n{email.body}")
-        if suspicious:
-            result = await self._escalate_without_llm(email, suspicious)
+        # Couche de sécurité : analyse AVANT tout appel au modèle (scanner regex + Prompt Guard si actif)
+        run_id = uuid.uuid4().hex[:12]
+        clean_body, verdict = self.security.content.prepare_email_text(f"{email.subject}\n{email.body}")
+        clean_body = clean_body.split("\n", 1)[1] if "\n" in clean_body else ""
+        self.tracer.event(t, "security_scan", run_id=run_id, stage="inbound_email", tool=None,
+                          content_sha256=digest(email.body), content_length=len(email.body), **verdict.summary())
+        if verdict.level is TrustLevel.MALICIOUS:
+            result = await self._escalate_without_llm(email, verdict.reasons)
             self.index.mark_processed(email.message_id, t)
             await self._sync_labels(result, [email.message_id])
             return result
 
         before = await self._effects_count(t)
-        state_in = {"messages": [HumanMessage(content=render_email(email))], "steps": 0,
-                    "approvals": {}, "call_counts": {}, "outcome": None}
-        await self.graph.ainvoke(state_in, self._cfg(t, self.settings))
+        safe_email = email.model_copy(update={"body": clean_body, "subject": strip_invisible(email.subject)})
+        state_in = {"messages": [HumanMessage(content=render_email(safe_email))], "steps": 0,
+                    "approvals": {}, "call_counts": {}, "outcome": None,
+                    "security": await self._security_context(t, email, verdict.level)}
+        await self.graph.ainvoke(state_in, self._cfg(t, self.settings, run_id))
         result = await self._result(t, before)
         if result.status not in ("llm_error", "max_steps"):  # ces cas-là restent à retraiter
             self.index.mark_processed(email.message_id, t)
@@ -177,10 +191,23 @@ class SamaAgent:
         if not shown:
             raise ValueError(f"Aucune validation en attente pour le fil {thread_id}")
         before = await self._effects_count(thread_id)
+        run_id = uuid.uuid4().hex[:12]
         # L'accord est lié à l'empreinte de ce que le conseiller a vu (action + paramètres + aperçu).
-        payload = {cid: {**d.model_dump(), "fingerprint": shown[cid].fingerprint}
-                   for cid, d in decisions.items() if cid in shown}
-        await self.graph.ainvoke(Command(resume=payload), self._cfg(thread_id, self.settings))
+        payload = {}
+        for cid, d in decisions.items():
+            if cid not in shown:
+                self.tracer.event(thread_id, "security_policy", run_id=run_id, stage="resume", tool=None,
+                                  decision="deny", reasons=[f"décision pour une action inconnue ({cid[:40]})"], flags=[])
+                continue
+            age = self._approval_age(thread_id, shown[cid])
+            if d.approved and (age is None or age > self.settings.security_approval_ttl_seconds):
+                # validation expirée (ou d'âge inconnu) : refusée, une nouvelle demande sera nécessaire
+                self.tracer.event(thread_id, "approval_expired", run_id=run_id, call_id=cid, tool=shown[cid].tool,
+                                  age_seconds=None if age is None else round(age),
+                                  ttl_seconds=self.settings.security_approval_ttl_seconds)
+                d = Decision(approved=False, reason="")
+            payload[cid] = {**d.model_dump(), "fingerprint": shown[cid].fingerprint}
+        await self.graph.ainvoke(Command(resume=payload), self._cfg(thread_id, self.settings, run_id))
         result = await self._result(thread_id, before)
         # seul le dernier email traité du fil est concerné (les précédents gardent leur libellé, ex. « répondu »)
         await self._sync_labels(result, self.index.messages_for_thread(thread_id)[-1:])
@@ -198,6 +225,27 @@ class SamaAgent:
         return bool(await self.pending(thread_id))
 
     # ---------------------------------------------------------------- internes
+    def _approval_age(self, thread_id: str, req: ApprovalRequest) -> float | None:
+        """Âge de la demande : horodatage enregistré dans l'interruption, sinon (demande créée avant la
+        couche de sécurité) première trace `approval_requested` ; inconnu = None (refusé)."""
+        ts = req.created_at
+        if ts is None:
+            ts = next((e["ts"] for e in self.tracer.read(thread_id)
+                       if e.get("event") == "approval_requested" and e.get("call_id") == req.call_id), None)
+        return None if ts is None else time.time() - float(ts)
+
+    async def _security_context(self, thread_id: str, email: InboundEmail, level: TrustLevel) -> dict:
+        """Contexte de sécurité du fil, calculé par le code : expéditeurs (destinataires autorisés) et
+        niveau de confiance le plus bas vu jusqu'ici. Jamais modifiable par le modèle ni par un email."""
+        snap = await self.graph.aget_state(self._cfg(thread_id, self.settings))
+        prev = (snap.values or {}).get("security") or {}
+        allowed = set(prev.get("allowed_recipients") or [])
+        sender = parse_address(email.sender)
+        if sender:
+            allowed.add(sender)
+        worst = TrustLevel.worst(TrustLevel(prev.get("level", TrustLevel.UNTRUSTED.value)), level)
+        return {"thread_id": thread_id, "allowed_recipients": sorted(allowed), "level": worst.value}
+
     @staticmethod
     def label_for(result: RunResult) -> str | None:
         """Libellé de suivi Gmail correspondant à l'issue d'un traitement (None = ne pas toucher)."""

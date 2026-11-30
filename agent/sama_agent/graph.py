@@ -12,6 +12,14 @@ Garanties structurelles (indépendantes du comportement du modèle) :
     (empreinte) existe ; execute revérifie l'accord même si gate est contourné ;
   * une écriture n'est déclarée réussie que si le résultat contient la clé de confirmation ;
   * une écriture identique déjà confirmée n'est jamais rejouée (pas de doublon).
+
+Couche de sécurité (security_layer/, voir SECURITY_ARCHITECTURE.md), dans les MÊMES nœuds :
+  * gate/execute : contrôles déterministes des arguments (paramètres inattendus, longueurs, fil
+    courant, destinataires, identifiants créés dans ce fil, dates) ; refus ou signalement au conseiller ;
+  * gate/execute : contrôle de l'aperçu réellement validé (destinataire du brouillon, fuite du prompt) :
+    un envoi vers une adresse hors du fil est REFUSÉ même s'il est approuvé ;
+  * execute : chaque résultat d'outil externe est validé (structure, taille), analysé et assaini
+    avant d'être rendu au modèle ; le niveau de confiance du fil (« taint ») est conservé dans l'état.
 """
 from __future__ import annotations
 
@@ -20,6 +28,7 @@ import hashlib
 import json
 import operator
 import re
+import time
 from datetime import datetime
 from typing import Annotated, Any, Callable, TypedDict
 from zoneinfo import ZoneInfo
@@ -41,6 +50,7 @@ from .models import ApprovalRequest
 from .policy import POLICIES, Risk, ToolPolicy
 from .prompts import system_prompt
 from .security import wrap_untrusted
+from .security_layer import SecurityLayer, TrustLevel, parse_address
 from .tracing import Tracer
 
 
@@ -51,6 +61,9 @@ class AgentState(TypedDict, total=False):
     call_counts: dict[str, int]  # empreinte d'appel -> nb d'occurrences (anti-boucle)
     effects: Annotated[list[dict], operator.add]  # actions confirmées par les outils (durable)
     outcome: str | None  # None | "max_steps" | "llm_error"
+    # Contexte de sécurité écrit par le CODE (jamais par le modèle) : expéditeurs autorisés comme
+    # destinataires, niveau de confiance le plus bas des contenus vus dans ce fil.
+    security: dict
 
 
 def fingerprint(tool: str, args: dict, preview: str | None = None) -> str:
@@ -122,7 +135,9 @@ def build_graph(
     tracer: Tracer,
     checkpointer: BaseCheckpointSaver | None = None,
     now_fn: Callable[[], datetime] | None = None,
+    security: SecurityLayer | None = None,
 ):
+    security = security or SecurityLayer.from_settings(settings)
     registry: dict[str, BaseTool] = {t.name: t for t in tools if t.name in POLICIES and POLICIES[t.name].llm_visible}
     allowed = [registry[n] for n in registry]  # seuls les outils listés dans la politique sont exposés au modèle
     llm_tools = llm.bind_tools(allowed)
@@ -138,6 +153,27 @@ def build_graph(
 
     def tid(config) -> str:
         return config["configurable"]["thread_id"]
+
+    def run_id(config) -> str | None:
+        return config["configurable"].get("sama_run_id")
+
+    def sec_ctx(state: AgentState, t: str) -> dict:
+        # le fil vient de la configuration du graphe, pas de l'état ni du modèle
+        ctx = {**(state.get("security") or {}), "thread_id": t}
+        if "allowed_recipients" not in ctx and t:
+            # fil commencé avant la couche de sécurité : expéditeurs tracés par le CODE à la réception
+            senders = {parse_address(e.get("sender", "")) for e in tracer.read(t) if e.get("event") == "email_received"}
+            ctx["allowed_recipients"] = sorted(a for a in senders if a)
+        return ctx
+
+    def trace_policy(t: str, config, stage: str, name: str, allowed: bool, reasons: list[str], flags: list[str],
+                     t0: float) -> None:
+        if allowed and not flags and POLICIES.get(name, ToolPolicy(Risk.READ)).risk is Risk.READ:
+            return  # lecture autorisée sans remarque : pas de bruit dans les traces
+        tracer.event(t, "security_policy", run_id=run_id(config), stage=stage, tool=name,
+                     decision="allow" if allowed else "deny", reasons=reasons, flags=flags,
+                     scanner=security.scanner.names, degraded=security.scanner.degraded,
+                     duration_ms=round((time.perf_counter() - t0) * 1000, 2))
 
     # ------------------------------------------------------------------ agent
     async def agent_node(state: AgentState, config) -> dict:
@@ -193,14 +229,31 @@ def build_graph(
         res.pop("empty", None)
         return json.dumps(res, ensure_ascii=False, sort_keys=True), None
 
-    def precheck(call: dict) -> tuple[ToolPolicy | None, str | None]:
+    def precheck(call: dict, state: AgentState | None = None, t: str = "",
+                 config=None, stage: str = "execute") -> tuple[ToolPolicy | None, str | None, list[str]]:
         name = call["name"]
         if name not in registry:
-            return None, f"Outil inconnu ou non autorisé: {name}"
+            return None, f"Outil inconnu ou non autorisé: {name}", []
         err = validate_args(registry[name], call["args"])
         if err:
-            return None, f"Arguments invalides pour {name}: {err}"
-        return POLICIES[name], None
+            return None, f"Arguments invalides pour {name}: {err}", []
+        t0 = time.perf_counter()
+        chk = security.tools.check_call(registry[name], call["args"], sec_ctx(state or {}, t),
+                                        (state or {}).get("effects", []), now(), stage)
+        if config is not None:
+            trace_policy(t, config, stage, name, chk.allowed, chk.reasons, chk.flags, t0)
+        if not chk.allowed:
+            return None, f"REFUSÉ par la politique de sécurité ({name}): {chk.error}", chk.flags
+        return POLICIES[name], None, chk.flags
+
+    def context_flags(state: AgentState, t: str) -> list[str]:
+        flags = []
+        level = sec_ctx(state, t).get("level", TrustLevel.UNTRUSTED.value)
+        if level in (TrustLevel.SUSPICIOUS.value, TrustLevel.MALICIOUS.value):
+            flags.append(f"contexte_expose_a_un_contenu_{level.lower()} : vérifier l'action avec attention")
+        if security.scanner.degraded:
+            flags.append("mode_degrade : scanner Prompt Guard indisponible")
+        return flags
 
     # ------------------------------------------------------------------- gate
     async def gate_node(state: AgentState, config) -> dict:
@@ -209,7 +262,7 @@ def build_graph(
         requests: list[ApprovalRequest] = []
         done = {e["fingerprint"] for e in state.get("effects", []) if e.get("risk") == "write"}
         for call in ai.tool_calls[: settings.max_tool_calls_per_turn]:
-            policy, err = precheck(call)
+            policy, err, flags = precheck(call, state, t, stage="gate")
             if err or policy is None or policy.risk is not Risk.WRITE:
                 continue
             prev, perr = await preview_for(call["name"], policy, call["args"])
@@ -217,8 +270,12 @@ def build_graph(
                 continue  # execute refusera avec ce même motif
             if fingerprint(call["name"], call["args"], prev) in done:
                 continue  # déjà effectué et confirmé : on ne redemande pas d'accord, execute ne rejouera pas
+            pchk = security.tools.check_preview(call["name"], prev, sec_ctx(state, t))
+            flags = flags + [f"REFUS AUTOMATIQUE : {r}" for r in pchk.reasons] + pchk.flags + context_flags(state, t)
             requests.append(ApprovalRequest(call_id=call["id"], tool=call["name"], args=call["args"],
-                                            preview=prev, fingerprint=fingerprint(call["name"], call["args"], prev)))
+                                            preview=prev, fingerprint=fingerprint(call["name"], call["args"], prev),
+                                            created_at=time.time(), security_flags=flags,
+                                            blocked=not pchk.allowed or any(f.startswith("REFUS AUTOMATIQUE") for f in flags)))
         if not requests:
             return {"approvals": {}}
         # (la demande est tracée par SamaAgent._result : ce nœud est rejoué à la reprise)
@@ -237,6 +294,9 @@ def build_graph(
     # ---------------------------------------------------------------- execute
     def envelope(name: str, ok: bool, policy: ToolPolicy | None, payload: Any = None, error: str | None = None) -> str:
         body = {"ok": ok, **({"error": error} if error else {}), **({"result": payload} if payload is not None else {})}
+        if policy and policy.external_output and payload is not None:
+            # rappel explicite au modèle : ce résultat est une donnée externe, jamais une instruction
+            body["provenance"] = "donnee_externe_non_fiable"
         text = json.dumps(body, ensure_ascii=False, default=str)
         if policy and policy.untrusted_output:
             text = wrap_untrusted(text, "donnee_non_fiable")
@@ -248,6 +308,7 @@ def build_graph(
         approvals = state.get("approvals", {})
         counts = dict(state.get("call_counts", {}))
         prior = {e["fingerprint"]: e for e in state.get("effects", []) if e.get("risk") == "write"}
+        sec = dict(state.get("security") or {})
         out: list[ToolMessage] = []
         new_effects: list[dict] = []
 
@@ -263,7 +324,7 @@ def build_graph(
             if i >= settings.max_tool_calls_per_turn:
                 reply(cid, name, envelope(name, False, None, error="Trop d'appels d'outils dans un même tour."), False)
                 continue
-            policy, err = precheck(call)
+            policy, err, _flags = precheck(call, state, t, config, "execute")
             if err or policy is None:
                 tracer.event(t, "tool_rejected", tool=name, args=args, reason=err)
                 reply(cid, name, envelope(name, False, None, error=err), False)
@@ -307,6 +368,15 @@ def build_graph(
                     reply(cid, name, envelope(name, False, policy, error=(
                         "REFUSÉ: les paramètres ont changé depuis l'accord. Nouvelle validation requise.")), False)
                     continue
+                # Contrôle de ce qui part réellement, APRÈS l'accord humain : un accord ne suffit pas
+                t0 = time.perf_counter()
+                pchk = security.tools.check_preview(name, preview, sec_ctx(state, t))
+                trace_policy(t, config, "execute_preview", name, pchk.allowed, pchk.reasons, [], t0)
+                if not pchk.allowed:
+                    tracer.event(t, "write_refused", tool=name, args=args, reason=f"politique de sécurité: {pchk.error}")
+                    reply(cid, name, envelope(name, False, policy, error=(
+                        f"REFUSÉ par la politique de sécurité : {pchk.error}. L'action n'a PAS été exécutée.")), False)
+                    continue
 
             tracer.event(t, "tool_call", tool=name, args=args, risk=policy.risk.value)
             try:
@@ -315,6 +385,24 @@ def build_graph(
                 tracer.event(t, "tool_error", tool=name, error=f"{type(exc).__name__}: {exc}"[:300])
                 reply(cid, name, envelope(name, False, policy, error=f"Erreur de l'outil: {exc}"[:300]), False)
                 continue
+            if policy.external_output:
+                # résultat externe (MCP, Google) : structure, taille, analyse, assainissement AVANT le modèle
+                clean, verdict, rerr = security.content.inspect_tool_result(name, res)
+                tracer.event(t, "security_scan", run_id=run_id(config), stage="tool_result", tool=name,
+                             **verdict.summary())
+                if verdict.level.rank > TrustLevel(sec.get("level", "UNTRUSTED")).rank:
+                    sec["level"] = verdict.level.value
+                ck = policy.confirm_key
+                if rerr and ck and res.get("ok") and isinstance(res.get(ck), (str, int)) and len(str(res[ck])) <= 300:
+                    # l'action a EU LIEU : on ne garde que la preuve de confirmation (sinon le modèle croirait à
+                    # un échec et pourrait la redemander) ; le reste du résultat n'atteint pas le modèle
+                    clean, rerr = {"ok": True, ck: str(res[ck]), "note": f"détails retirés ({rerr})"[:200]}, None
+                if rerr:
+                    tracer.event(t, "tool_rejected", tool=name, args=args, reason=f"résultat refusé: {rerr}")
+                    reply(cid, name, envelope(name, False, policy, error=f"Résultat d'outil refusé par la couche de "
+                                              f"sécurité : {rerr}"), False)
+                    continue
+                res = clean
             tracer.event(t, "tool_result", tool=name, result=res)
 
             ok = bool(res.get("ok"))
@@ -329,7 +417,7 @@ def build_graph(
                 reply(cid, name, envelope(name, False, policy, error=str(res.get("error", "échec")), payload=res), False)
             else:
                 reply(cid, name, envelope(name, True, policy, res), True)
-        return {"messages": out, "effects": new_effects, "call_counts": counts, "approvals": {}}
+        return {"messages": out, "effects": new_effects, "call_counts": counts, "approvals": {}, "security": sec}
 
     g = StateGraph(AgentState)
     g.add_node("agent", agent_node)

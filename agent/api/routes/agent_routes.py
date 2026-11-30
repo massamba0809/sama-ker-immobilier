@@ -77,6 +77,7 @@ async def approvals(request: Request, rt: Runtime = Depends(runtime), s: Setting
             items.append({
                 "thread_id": thread_id, "call_id": r.call_id, "tool": r.tool, "args": r.args,
                 "preview": _preview(r.preview), "fingerprint": r.fingerprint,
+                "security_flags": r.security_flags, "blocked": r.blocked,
                 "created_at": first_request_ts(evs, r.call_id),
                 "sender": recv.get("sender") if recv else None, "subject": recv.get("subject") if recv else None,
                 "processing": thread_id in busy,
